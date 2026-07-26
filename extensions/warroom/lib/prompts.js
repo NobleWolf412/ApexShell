@@ -123,11 +123,14 @@ function renderFetch(results) {
     body + '\n--- END FILES ---';
 }
 
-/** The first turn for a persona seat: identity + rules + role-appropriate context pack. */
-function buildKickoff(personaKey, { topic, pack }) {
+/** The first turn for a persona seat: identity + rules + role-appropriate context pack.
+ *  Pass charterOverride to replace the hardcoded charter for this session. */
+function buildKickoff(personaKey, { topic, pack, charterOverride }) {
   const p = PERSONA_BY_KEY[personaKey];
+  const charter = (typeof charterOverride === 'string' && charterOverride.trim())
+    ? charterOverride.trim() : p.charter;
   const parts = [
-    '[seat-launch] ' + p.charter,
+    '[seat-launch] ' + charter,
     HOUSE_RULES,
     'THE TOPIC / PROBLEM:\n' + String(topic || '').slice(0, 4000),
   ];

@@ -28,9 +28,16 @@
 .wrBody textarea, .wrTopic, .wrCtxFiles { width: 100%; margin-bottom: 6px; resize: vertical; }
 .wrBody input:focus, .wrBody textarea:focus, .wrBody select:focus { border-color: var(--accent); }
 
+.wrHistoryRow { margin: 6px 0; }
+.wrHistoryRow .wrHistory { flex: 1 1 auto; width: 100%; font-size: 11.5px; color: var(--dim); }
+
 .wrConfig { margin: 6px 0; padding: 8px; border: 1px dashed var(--edge); border-radius: 6px; }
 .wrCfgRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 11.5px; color: var(--dim); }
 .wrCfgRow select, .wrCfgRow input { flex: 0 0 auto; width: 46%; margin: 0; }
+
+.wrCharterNote { font-size: 10.5px; color: var(--faint); margin-bottom: 6px; line-height: 1.4; }
+.wrCharters .wrCfgRow { margin-bottom: 2px; }
+.wrCharters textarea { width: 100%; margin-bottom: 8px; font-family: inherit; font-size: 11px; resize: vertical; }
 
 .wrStrip { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .wrPips { display: flex; gap: 4px; flex: 1; }
@@ -87,3 +94,5 @@
 .wrStatusPill.wr-di { color: var(--faint); border: 1px solid var(--edge); }
 .wrIdea.wr-approved { border-color: var(--wr-auditor); background: color-mix(in srgb, var(--wr-auditor) 13%, transparent); }
 .wrIdea.wr-dismissed .wrIdeaHead b { text-decoration: line-through; }
+.wrBtn.wrBuild { margin-left: auto; color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.wrBtn.wrBuild:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }

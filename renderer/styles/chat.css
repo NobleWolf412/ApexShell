@@ -578,3 +578,33 @@
 }
 .tpBtns button:hover { color: var(--text); border-color: var(--accent); }
 .tpBtns .tpDelete:hover { color: var(--critical); border-color: var(--critical); }
+
+/* upstream API failure — status, not an answer; reads as a warning, never a reply */
+.apiErrRow { border-left: 2px solid var(--warning); padding-left: 8px; }
+.apiErrRow .tdot, .apiErrRow .tname { color: var(--warning); }
+
+/* PROJECT picker — where new seats open (blank, persona, brief, seam) */
+#wsPicker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0 14px; }
+#wsPicker select {
+  flex: 1 1 170px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--edge); border-radius: 4px;
+  font-size: 12px; padding: 3px 6px; outline: none; cursor: pointer;
+}
+#wsPicker select:focus { border-color: var(--accent); }
+#wsPicker button {
+  flex: 0 0 auto; border: 1px solid var(--edge); background: var(--surface);
+  color: var(--dim); font-size: 11px; padding: 4px 10px; border-radius: 4px; cursor: pointer;
+}
+#wsPicker button:hover { color: var(--text); border-color: var(--accent); }
+#wsPicker .wsPath {
+  flex: 1 1 100%; color: var(--faint); font-size: 10px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#gfRow { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+#gfState { flex: 1 1 auto; color: var(--faint); font-size: 10px;
+           overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#gfState.gf-stale { color: var(--warning); }
+#gfRefresh { flex: 0 0 auto; border: 1px solid var(--edge); background: var(--surface);
+             color: var(--dim); font-size: 10px; padding: 3px 8px; border-radius: 4px; cursor: pointer; }
+#gfRefresh:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
+#gfRefresh:disabled { opacity: .55; cursor: default; }

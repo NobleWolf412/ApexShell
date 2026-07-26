@@ -13,7 +13,7 @@ const path = require('path');
 const prompts = require('./lib/prompts');
 const ideas = require('./lib/ideas');
 const pack = require('./lib/pack');
-const { createSession } = require('./lib/session');
+const { createSession, phasesFor } = require('./lib/session');
 
 const TURN_BACKSTOP_MS = 120000;   // a hung/quota-stalled persona is skipped, room survives
 const DEFAULT_MODELS = Object.fromEntries(prompts.PERSONAS.map((p) => [p.key, p.model]));
@@ -28,11 +28,19 @@ function register(ctx) {
   const loadCfg = () => {
     let c = {};
     try { c = JSON.parse(fs.readFileSync(cfgFile, 'utf8')); } catch { /* defaults */ }
+    // charters: keyed by persona key; empty string = use code default
+    const charters = {};
+    if (c.charters && typeof c.charters === 'object') {
+      for (const p of prompts.PERSONAS) {
+        if (typeof c.charters[p.key] === 'string') charters[p.key] = c.charters[p.key];
+      }
+    }
     return {
       repo: typeof c.repo === 'string' ? c.repo : '',
       budget: Number.isFinite(c.budget) ? c.budget : 55000,
       rounds: c.rounds === 2 ? 2 : 3,
       models: Object.assign({}, DEFAULT_MODELS, c.models || {}),
+      charters,
     };
   };
   const saveCfg = (c) => { try { fs.writeFileSync(cfgFile, JSON.stringify(c, null, 2)); } catch { /* */ } };
@@ -43,16 +51,91 @@ function register(ctx) {
   const nowIso = () => new Date().toISOString();
   const today = () => new Date().toISOString().slice(0, 10);
 
+  // ---- persisted-session rehydrate -----------------------------------------
+  // persist() writes every room to sessions/<id>.json, but nothing ever read it
+  // back — so the .md report survived a restart while the in-pane idea cards did
+  // not. These helpers reload a finished session so its cards + transcript repaint.
+
+  const stamp = (id) => Number(String(id).replace(/[^0-9]/g, '')) || 0;
+
+  function listSessions() {
+    let names = [];
+    try { names = fs.readdirSync(sessDir).filter((f) => f.endsWith('.json')); } catch { return []; }
+    const recs = [];
+    for (const f of names) {
+      try {
+        const rec = JSON.parse(fs.readFileSync(path.join(sessDir, f), 'utf8'));
+        if (rec && rec.id) recs.push(rec);
+      } catch { /* skip a corrupt record, keep the rest */ }
+    }
+    recs.sort((a, b) => stamp(b.id) - stamp(a.id));   // newest first
+    return recs;
+  }
+
+  // A finished session read back from disk. Read-only: it exposes just enough of
+  // the live-session surface (snapshot + the status/budget/cards getters) for
+  // postStatus and the report writer. The deliberation itself never resumes —
+  // every driver method is an inert stub so a stray verb can't restart the room.
+  function restoredSession(rec) {
+    const totalRounds = phasesFor(rec.rounds).length;
+    const cards = Array.isArray(rec.cards) ? rec.cards : [];
+    const statements = (Array.isArray(rec.transcript) ? rec.transcript : [])
+      .map((s) => ({ round: s.round, phase: s.phase, persona: s.persona, text: s.text }));
+    const snap = {
+      topic: rec.topic || '', status: 'done', phase: 'converge',
+      round: totalRounds, totalRounds, estTokens: rec.estTokens || 0,
+      budget: rec.budget || 0, speaking: null, statements, failures: [],
+      stopReason: rec.stopReason || 'complete', cards,
+    };
+    return {
+      nextStep: () => ({ type: 'done', reason: snap.stopReason, cards }),
+      recordReply: () => ({ needsRepair: false }), recordFailure() {}, repair: () => null,
+      pendingFetch: () => null, provideFetch() {}, interject() {}, wrapUp() {}, stop() {},
+      snapshot: () => ({ ...snap, statements: statements.slice() }),
+      get status() { return 'done'; },
+      get estTokens() { return snap.estTokens; },
+      get budget() { return snap.budget; },
+      get cards() { return cards; },
+    };
+  }
+
+  function restoreRoom(rec) {
+    if (!rec || !rec.id) return false;
+    const started = rec.started || nowIso();
+    room = {
+      id: rec.id, topic: rec.topic || '', started, date: started.slice(0, 10),
+      repo: rec.repo || '', rounds: rec.rounds === 2 ? 2 : 3,
+      models: Object.assign({}, DEFAULT_MODELS, rec.models || {}),
+      session: restoredSession(rec), seats: {},
+      cards: Array.isArray(rec.cards) ? rec.cards : [], reportPath: rec.reportPath || '',
+    };
+    return true;
+  }
+
+  function postHistory() {
+    const sessions = listSessions().map((r) => ({
+      id: r.id, topic: r.topic || '', started: r.started || '',
+      count: Array.isArray(r.cards) ? r.cards.length : 0,
+      stopReason: r.stopReason || '', current: !!(room && room.id === r.id),
+    }));
+    ctx.bus.post('warroomHistoryList', { sessions });
+  }
+
   function postStatus() {
     const cfg = loadCfg();
     const base = {
       running: !!(room && room.session.status === 'running'),
       repo: cfg.repo, repoName: cfg.repo ? path.basename(cfg.repo) : '',
       models: cfg.models, budget: cfg.budget, rounds: cfg.rounds,
+      charters: cfg.charters || {},
     };
     if (room) {
       const snap = room.session.snapshot();
       Object.assign(base, {
+        id: room.id,
+        // the LOADED session's repo — may differ from cfg.repo (the picker for the
+        // NEXT session); Build→ briefs must target the room's own repo, not the picker's
+        roomRepo: room.repo,
         topic: room.topic, phase: snap.phase, round: snap.round, totalRounds: snap.totalRounds,
         estTokens: snap.estTokens, sessionBudget: room.session.budget, speaking: snap.speaking,
         statements: snap.statements, stopReason: snap.stopReason,
@@ -171,6 +254,7 @@ function register(ctx) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, md);
       room.reportPath = file;
+      room.reportMd = md;        // finishSession feeds this to the wiki sink
       return file;
     } catch (e) { ctx.bus.post('toast', { text: 'Could not write report: ' + e.message }); return null; }
   }
@@ -183,6 +267,14 @@ function register(ctx) {
     const file = writeReport();
     persist();
     postStatus();
+    postHistory();          // the just-finished room now shows in the picker
+    // memory spine: the finished deliberation lands in the wiki's raw queue
+    // (direct hub door — pure code, no model spend; soft no-op if wiki absent).
+    // finishSession only runs for LIVE rooms, so a restored session never re-ingests.
+    if (file && room.reportMd && ctx.hub && typeof ctx.hub.call === 'function') {
+      const stem = ctx.hub.call('wiki.ingest', { title: 'War Room — ' + room.topic.slice(0, 80), text: room.reportMd });
+      if (stem) ctx.bus.post('toast', { text: 'Deliberation archived to wiki: ' + stem });
+    }
     const snap = room.session.snapshot();
     ctx.bus.post('warroomDone', {
       reason: snap.stopReason, count: room.cards.length,
@@ -215,6 +307,12 @@ function register(ctx) {
     }
     if (m && Number.isFinite(m.budget)) cfg.budget = Math.max(10000, Math.min(150000, Math.round(m.budget)));
     if (m && (m.rounds === 2 || m.rounds === 3)) cfg.rounds = m.rounds;
+    if (m && m.charters && typeof m.charters === 'object') {
+      if (!cfg.charters) cfg.charters = {};
+      for (const p of prompts.PERSONAS) {
+        if (typeof m.charters[p.key] === 'string') cfg.charters[p.key] = m.charters[p.key].trim();
+      }
+    }
     saveCfg(cfg);
     postStatus();
   });
@@ -232,7 +330,7 @@ function register(ctx) {
     try { builtPack = pack.buildPack(cfg.repo, contextFiles); }
     catch (e) { ctx.bus.post('toast', { text: 'Could not read the repo: ' + e.message }); return; }
 
-    const session = createSession({ topic, config: { rounds: cfg.rounds, budget: cfg.budget, models: cfg.models, pack: builtPack } });
+    const session = createSession({ topic, config: { rounds: cfg.rounds, budget: cfg.budget, models: cfg.models, pack: builtPack, charters: cfg.charters } });
     room = {
       id: 'wr-' + Date.now(), topic, started: nowIso(), date: today(),
       repo: cfg.repo, rounds: cfg.rounds, models: cfg.models,
@@ -247,6 +345,7 @@ function register(ctx) {
   ctx.bus.on('warroomSay', (m) => {
     const text = (m && m.text || '').trim();
     if (!room || !text) return;
+    if (room.session.status !== 'running') { ctx.bus.post('toast', { text: 'That session has ended — start a new one to keep going.' }); return; }
     room.session.interject(text);
     ctx.bus.post('warroomStatement', { persona: 'operator', text });
     ctx.bus.post('toast', { text: 'Sent to the room — it lands on the next turn.' });
@@ -255,9 +354,9 @@ function register(ctx) {
   ctx.bus.on('warroomWrapup', () => { if (room && room.session.status === 'running') { room.session.wrapUp(); ctx.bus.post('toast', { text: 'Wrapping up — the room converges now.' }); } });
   ctx.bus.on('warroomStop', () => {
     if (!room) return;
+    if (room.session.status !== 'running') return;   // a restored/finished room has nothing to stop
     room.session.stop();
-    if (room.session.status === 'running') advance();   // drives to finalize + report
-    else finishSession();
+    advance();   // drives to finalize + report
   });
 
   ctx.bus.on('warroomIdeaStatus', (m) => {
@@ -276,6 +375,25 @@ function register(ctx) {
     const file = writeReport();
     if (file) { ctx.bus.post('toast', { text: 'Report written → ' + path.relative(room.repo, file) }); postStatus(); }
   });
+
+  // ---- history picker ------------------------------------------------------
+  ctx.bus.on('warroomHistory', () => postHistory());
+  ctx.bus.on('warroomLoad', (m) => {
+    if (!m || !m.id) return;
+    if (room && room.session.status === 'running') { ctx.bus.post('toast', { text: 'A war room is running — stop it before loading another.' }); return; }
+    let rec;
+    try { rec = JSON.parse(fs.readFileSync(path.join(sessDir, String(m.id) + '.json'), 'utf8')); }
+    catch { ctx.bus.post('toast', { text: 'Could not load that session.' }); return; }
+    if (!restoreRoom(rec)) { ctx.bus.post('toast', { text: 'That session record is unreadable.' }); return; }
+    ctx.bus.post('warroomStarted', { topic: room.topic, id: room.id });   // renderer resets the stream, postStatus repaints it
+    postStatus();
+    postHistory();
+  });
+
+  // On launch, rehydrate the most recent finished session so its ideas + transcript
+  // are waiting in the pane (the .md report always survived; the UI cards didn't).
+  // postStatus is request-driven — the renderer's first-paint warroomStatus repaints it.
+  try { const recent = listSessions()[0]; if (recent) restoreRoom(recent); } catch { /* fresh start */ }
 
   // Let the module-level dispose() close any live seats on teardown.
   teardown = () => {

@@ -30,6 +30,9 @@
           '<button class="wrBtn wrRepo" type="button" title="the repo the room reasons about">Repo: (none)</button>' +
           '<button class="wrBtn wrCfgToggle" type="button" title="models, budget, rounds">⚙ config</button>' +
         '</div>' +
+        '<div class="wrRow wrHistoryRow">' +
+          '<select class="wrHistory" title="reload a past session\'s ideas + transcript"><option value="">Past sessions…</option></select>' +
+        '</div>' +
         '<div class="wrConfig" hidden>' +
           '<div class="wrCfgRow"><span>Brainstormer</span><select class="wrM" data-k="brainstormer"></select></div>' +
           '<div class="wrCfgRow"><span>Architect</span><select class="wrM" data-k="architect"></select></div>' +
@@ -40,6 +43,20 @@
           '<div class="wrCfgRow"><span>Rounds</span><select class="wrRounds"><option value="3">3 (diverge·clash·converge)</option><option value="2">2 (diverge·converge)</option></select></div>' +
           '<div class="wrCfgRow"><span>Context files (≤3, one per line)</span></div>' +
           '<textarea class="wrCtxFiles" rows="2" placeholder="relative/path.js"></textarea>' +
+          '<button class="wrBtn wrCharterToggle" type="button" style="margin-top:6px;width:100%">▸ Persona charters</button>' +
+          '<div class="wrCharters" hidden>' +
+            '<div class="wrCharterNote">Override a persona\'s built-in charter for all future sessions. Blank = use default.</div>' +
+            '<div class="wrCfgRow" style="margin-top:6px"><span>Brainstormer</span></div>' +
+            '<textarea class="wrCharter" data-k="brainstormer" rows="3" placeholder="(using built-in charter)"></textarea>' +
+            '<div class="wrCfgRow"><span>Architect</span></div>' +
+            '<textarea class="wrCharter" data-k="architect" rows="3" placeholder="(using built-in charter)"></textarea>' +
+            '<div class="wrCfgRow"><span>Auditor</span></div>' +
+            '<textarea class="wrCharter" data-k="auditor" rows="3" placeholder="(using built-in charter)"></textarea>' +
+            '<div class="wrCfgRow"><span>User Advocate</span></div>' +
+            '<textarea class="wrCharter" data-k="advocate" rows="3" placeholder="(using built-in charter)"></textarea>' +
+            '<div class="wrCfgRow"><span>Contrarian</span></div>' +
+            '<textarea class="wrCharter" data-k="contrarian" rows="3" placeholder="(using built-in charter)"></textarea>' +
+          '</div>' +
         '</div>' +
         '<button class="wrBtn wrStart" type="button">Start deliberation</button>' +
       '</section>' +
@@ -81,11 +98,12 @@
   const $$ = (s) => pane.querySelectorAll(s);
   const topicEl = $('.wrTopic'), repoBtn = $('.wrRepo'), ctxEl = $('.wrCtxFiles');
   const cfgBox = $('.wrConfig'), budgetEl = $('.wrBudget'), roundsEl = $('.wrRounds');
+  const charterBox = $('.wrCharters'), charterToggle = $('.wrCharterToggle');
   const liveCard = $('.wrLiveCard'), pipsEl = $('.wrPips'), streamEl = $('.wrStream');
   const meterFill = $('.wrMeterFill'), meterTx = $('.wrMeterTx');
   const ideasCard = $('.wrIdeasCard'), ideasEl = $('.wrIdeas'), reportPathEl = $('.wrReportPath');
   const countEl = $('.wrIdeasCount'), filterBtn = $('.wrFilter');
-  const sayEl = $('.wrSay');
+  const sayEl = $('.wrSay'), historyEl = $('.wrHistory');
 
   for (const sel of $$('.wrM')) {
     for (const mdl of ['haiku', 'sonnet', 'opus', 'fable']) {
@@ -99,11 +117,18 @@
   function pushConfig() {
     const models = {};
     for (const sel of $$('.wrM')) models[sel.dataset.k] = sel.value;
-    ApexBus.post('warroomConfig', { models, budget: (Number(budgetEl.value) || 55) * 1000, rounds: Number(roundsEl.value) });
+    const charters = {};
+    for (const ta of $$('.wrCharter')) charters[ta.dataset.k] = ta.value;
+    ApexBus.post('warroomConfig', { models, budget: (Number(budgetEl.value) || 55) * 1000, rounds: Number(roundsEl.value), charters });
   }
   $('.wrCfgToggle').onclick = () => { cfgBox.hidden = !cfgBox.hidden; };
+  charterToggle.onclick = () => {
+    charterBox.hidden = !charterBox.hidden;
+    charterToggle.textContent = (charterBox.hidden ? '▸' : '▾') + ' Persona charters';
+  };
   for (const sel of $$('.wrM')) sel.onchange = pushConfig;
   budgetEl.onchange = pushConfig; roundsEl.onchange = pushConfig;
+  for (const ta of $$('.wrCharter')) ta.onchange = pushConfig;
   repoBtn.onclick = () => ApexBus.post('warroomPickRepo', {});
   $('.wrStart').onclick = () => {
     const topic = topicEl.value.trim();
@@ -117,6 +142,30 @@
   const sendSay = () => { const t = sayEl.value.trim(); if (t) { ApexBus.post('warroomSay', { text: t }); sayEl.value = ''; } };
   $('.wrSayBtn').onclick = sendSay;
   sayEl.onkeydown = (e) => { if (e.key === 'Enter') sendSay(); };
+
+  // ---- history picker: reload a past session's ideas + transcript ----
+  function histLabel(s) {
+    const when = (s.started || '').slice(0, 10) || '?';
+    const topic = String(s.topic || '').replace(/\s+/g, ' ').trim();
+    const short = topic.length > 44 ? topic.slice(0, 43) + '…' : (topic || '(untitled)');
+    return when + ' · ' + (s.count || 0) + ' ideas — ' + short;
+  }
+  function renderHistory(list) {
+    const keep = historyEl.value;
+    historyEl.textContent = '';
+    const def = document.createElement('option');
+    def.value = ''; def.textContent = (list && list.length) ? 'Past sessions…' : 'No past sessions';
+    historyEl.appendChild(def);
+    (list || []).forEach((s) => {
+      const o = document.createElement('option');
+      o.value = s.id; o.textContent = histLabel(s);
+      if (s.current) o.selected = true;
+      historyEl.appendChild(o);
+    });
+    if (keep && historyEl.querySelector('option[value="' + keep + '"]')) historyEl.value = keep;
+  }
+  historyEl.onchange = () => { if (historyEl.value) ApexBus.post('warroomLoad', { id: historyEl.value }); };
+  ApexBus.on('warroomHistoryList', (m) => renderHistory(m && m.sessions));
 
   // ---- live stream ----
   let atBottom = true;
@@ -162,8 +211,22 @@
   }
   let approvedOnly = false;
   let lastCards = [];
+  let lastRepo = '';
+  // Turn an approved idea card into a first-turn build brief for a working seat.
+  function buildBrief(c) {
+    const L = ['Build this idea from a War Room deliberation' + (lastRepo ? ' (repo: ' + lastRepo + ')' : '') + '.', ''];
+    L.push('# ' + (c.title || 'Untitled') + (c.feasibility ? '  [' + c.feasibility + ' feasibility]' : ''));
+    if (c.pitch) { L.push(''); L.push('What: ' + c.pitch); }
+    if (c.novelty) L.push('Why it matters: ' + c.novelty);
+    if (c.evidence) L.push('Grounding: ' + c.evidence);
+    const champs = (c.champions || []).map((k) => LABEL[k] || k).join(', ');
+    if (champs) L.push('Argued by: ' + champs);
+    L.push('', 'First verify the grounding against the actual code, then propose a concrete plan before making edits.');
+    return L.join('\n');
+  }
   function renderIdeas(cards, repo) {
     lastCards = cards || [];
+    if (typeof repo === 'string') lastRepo = repo;
     ideasEl.textContent = '';
     const approvedN = lastCards.filter((c) => c.status === 'approved').length;
     countEl.textContent = 'IDEAS' + (approvedN ? ' · ' + approvedN + ' approved' : '');
@@ -187,12 +250,19 @@
         '<div class="wrMeta wrChamps">argued by: ' + esc((c.champions || []).map((k) => LABEL[k] || k).join(', ')) + '</div>' +
         '<div class="wrRow wrIdeaBtns">' +
           '<button class="wrBtn wrApprove' + (status === 'approved' ? ' wr-on' : '') + '" type="button">' + (status === 'approved' ? '✓ Approved' : 'Approve') + '</button>' +
-          '<button class="wrBtn wrDismiss' + (status === 'dismissed' ? ' wr-on' : '') + '" type="button">' + (status === 'dismissed' ? 'Dismissed' : 'Dismiss') + '</button></div>';
+          '<button class="wrBtn wrDismiss' + (status === 'dismissed' ? ' wr-on' : '') + '" type="button">' + (status === 'dismissed' ? 'Dismissed' : 'Dismiss') + '</button>' +
+          (status === 'approved' ? '<button class="wrBtn wrBuild" type="button" title="create a living brief and open its persistent builder seat">Build →</button>' : '') +
+        '</div>';
       // click toggles: a second click on an active verb clears it back to proposed
       card.querySelector('.wrApprove').onclick = () =>
         ApexBus.post('warroomIdeaStatus', { id: c.id, status: status === 'approved' ? 'proposed' : 'approved' });
       card.querySelector('.wrDismiss').onclick = () =>
         ApexBus.post('warroomIdeaStatus', { id: c.id, status: status === 'dismissed' ? 'proposed' : 'dismissed' });
+      const buildBtn = card.querySelector('.wrBuild');
+      if (buildBtn) buildBtn.onclick = () => ApexBus.post('briefCreate', {
+        title: c.title || 'Untitled', spec: buildBrief(c),
+        cwd: lastRepo || '', persona: 'Coder', origin: { cardId: c.id || '' },
+      });
       ideasEl.appendChild(card);
     });
   }
@@ -200,7 +270,12 @@
   let lastStmtCount = 0;
   ApexBus.on('warroomStatus', (m) => {
     repoBtn.textContent = 'Repo: ' + (m.repoName || '(none)');
+    if (m.id && document.activeElement !== historyEl) {
+      const opt = historyEl.querySelector('option[value="' + m.id + '"]');
+      if (opt) historyEl.value = m.id;
+    }
     if (m.models) for (const sel of $$('.wrM')) if (m.models[sel.dataset.k] && document.activeElement !== sel) sel.value = m.models[sel.dataset.k];
+    if (m.charters) for (const ta of $$('.wrCharter')) if (document.activeElement !== ta) ta.value = m.charters[ta.dataset.k] || '';
     if (document.activeElement !== budgetEl && m.budget) budgetEl.value = Math.round(m.budget / 1000);
     if (document.activeElement !== roundsEl && m.rounds) roundsEl.value = String(m.rounds);
 
@@ -224,12 +299,15 @@
 
     const done = m.stopReason && !m.running;
     ideasCard.hidden = !(m.cards && m.cards.length) && !done;
-    renderIdeas(m.cards, m.repo);
+    // roomRepo = the LOADED session's repo (a restored session may target a
+    // different repo than the picker); Build→ briefs must use it for cwd
+    renderIdeas(m.cards, m.roomRepo || m.repo);
     reportPathEl.textContent = m.reportPath ? ('report: ' + m.reportPath) : '';
   });
 
   ApexBus.on('warroomStarted', () => { streamEl.textContent = ''; lastStmtCount = 0; ideasCard.hidden = true; });
   ApexBus.on('warroomDone', (m) => { seal(); ideasCard.hidden = false; });
 
-  ApexBus.post('warroomStatus', {});   // first paint
+  ApexBus.post('warroomStatus', {});    // first paint
+  ApexBus.post('warroomHistory', {});   // populate the past-sessions picker
 })();

@@ -37,4 +37,52 @@ for (const m of ['manual', undefined, 'auto', 'acceptEdits', 'dontAsk', 'bypassP
 }
 ok('4 buildArgs never emits a permission-mode the CLI would reject');
 
-console.log('\nclaudeseat args drill: PASS (' + pass + '/4)');
+// 5. model boundary: the CLI resolves opus/sonnet/haiku aliases but NOT `fable`
+//    (wire-verified 2026-07-25: `--model fable` -> "may not exist or you may not
+//    have access"; `--model claude-fable-5` -> answers). Translate at the boundary.
+const modelOf = (opts) => {
+  const a = buildArgs(Object.assign({ tools: '' }, opts));
+  const i = a.indexOf('--model');
+  return i === -1 ? null : a[i + 1];
+};
+assert.equal(modelOf({ model: 'fable' }), 'claude-fable-5', 'fable -> full id');
+for (const m of ['opus', 'sonnet', 'haiku']) {
+  assert.equal(modelOf({ model: m }), m, m + ' passes through');
+}
+assert.equal(modelOf({}), null, 'no model -> no --model arg');
+ok('5 `fable` maps to claude-fable-5 at the CLI boundary; real aliases pass through');
+
+// 6. MCP tool budget: `--tools ""` strips only BUILT-IN tools — MCP schemas ride
+//    every turn regardless (wire-measured 2026-07-25: a "tool-less" War Room
+//    disposable still carried 45 MCP tools). Denial is per-SERVER-prefix.
+const deniedIn = (opts) => {
+  const a = buildArgs(Object.assign({ tools: '' }, opts));
+  const i = a.indexOf('--disallowed-tools');
+  return i === -1 ? [] : a[i + 1].split(',');
+};
+const NON_CODE = ['mcp__claude_ai_Gmail', 'mcp__claude_ai_Google_Calendar',
+                  'mcp__claude_ai_Google_Drive', 'mcp__claude_ai_Sentry'];
+
+for (const s of NON_CODE) {
+  assert.ok(deniedIn({}).includes(s), 'disposable denies ' + s);
+  assert.ok(deniedIn({ tools: undefined }).includes(s), 'working seat denies ' + s);
+}
+ok('6 personal-productivity MCP servers are denied on every seat');
+
+// 7. A WORKING seat keeps code intelligence; a DISPOSABLE keeps nothing.
+const working = deniedIn({ tools: undefined });
+assert.ok(!working.includes('mcp__graphify'), 'working seat keeps graphify');
+assert.ok(!working.includes('mcp__serena'), 'working seat keeps serena');
+const disposable = deniedIn({ tools: '' });
+assert.ok(disposable.includes('mcp__graphify'), 'disposable sheds graphify');
+assert.ok(disposable.includes('mcp__serena'), 'disposable sheds serena');
+ok('7 working seats keep graphify/serena; disposables shed every MCP server');
+
+// 8. A bare "mcp__" would match NOTHING (verified against the CLI) — the denial
+//    list must always carry full server prefixes.
+for (const entry of deniedIn({}).concat(deniedIn({ tools: undefined })))
+  assert.ok(entry.length > 'mcp__'.length && entry.startsWith('mcp__'),
+    'denial entry is a real server prefix: ' + entry);
+ok('8 every denial entry is a full server prefix, never a bare "mcp__"');
+
+console.log('\nclaudeseat args drill: PASS (' + pass + '/8)');

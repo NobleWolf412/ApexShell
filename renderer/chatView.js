@@ -1039,6 +1039,19 @@ window.ApexChat = (function () {
         keep(c, () => c.feed.appendChild(row));
         break;
       }
+      case 'apiError': {
+        // upstream API failure (server_error/overloaded) — STATUS, not an
+        // answer: render a distinct notice, never an assistant bubble
+        finalizeText(c, null);
+        const row = document.createElement('div');
+        row.className = 'toolRow apiErrRow';
+        row.innerHTML = '<span class="tdot">⚠</span><span class="tname"></span><span class="tdetail"></span>';
+        row.querySelector('.tname').textContent = 'API error' + (m.reason ? ' — ' + m.reason : '');
+        row.querySelector('.tdetail').textContent =
+          (m.text || 'Upstream failure.') + ' Your last message was not lost — send it again.';
+        keep(c, () => c.feed.appendChild(row));
+        break;
+      }
       case 'result':
         c.busy = false; c.activity = ''; c.startTs = 0;
         if (c.wrapping) c.wrapped = true;   // the wrap turn settled — safe to close
@@ -1125,6 +1138,71 @@ window.ApexChat = (function () {
       rail.insertBefore(b, blank);
     }
   });
+
+  // ---------- PROJECT picker: where new seats open ----------
+  // The one place the operator says WHERE agents work. Before this, blank seats
+  // landed in a scratch dir and persona seats in their own package folder —
+  // seatconfig held a workspace list nothing read and no UI exposed.
+  (function buildWsPicker() {
+    const sel = document.getElementById('wsSelect');
+    const addBtn = document.getElementById('wsAdd');
+    const pathEl = document.getElementById('wsPath');
+    if (!sel || !addBtn) return;
+    addBtn.onclick = () => ApexBus.post('workspacePick', {});
+    sel.onchange = () => { if (sel.value) ApexBus.post('workspaceSet', { path: sel.value }); };
+    ApexBus.on('workspaceList', (m) => {
+      const list = (m && m.workspaces) || [];
+      sel.textContent = '';
+      if (!list.length) {
+        const o = document.createElement('option');
+        o.value = ''; o.textContent = 'No project set — Add folder…';
+        sel.appendChild(o);
+      }
+      for (const w of list) {
+        const o = document.createElement('option');
+        o.value = w.path;
+        o.textContent = w.name + (w.missing ? ' (missing)' : '');
+        o.disabled = !!w.missing;
+        sel.appendChild(o);
+      }
+      if (m && m.active) sel.value = m.active;
+      // the resolved path is the truth a seat actually gets — show it plainly
+      pathEl.textContent = (m && m.resolved) || '';
+      pathEl.title = pathEl.textContent;
+      ApexBus.post('graphifyStatus', {});   // the graph belongs to the project
+    });
+    ApexBus.post('workspaceGet', {});
+  })();
+
+  // ---------- code graph: on-demand rebuild for the active project ----------
+  // Deliberately manual — `graphify update` walks the whole tree. It needs no
+  // AI (pure AST re-extraction), so the cost is seconds, not tokens.
+  (function buildGraphRow() {
+    const stateEl = document.getElementById('gfState');
+    const btn = document.getElementById('gfRefresh');
+    if (!stateEl || !btn) return;
+    const ago = (ms) => {
+      const m = Math.round(ms / 60000);
+      if (m < 1) return 'just now';
+      if (m < 60) return m + 'm ago';
+      const h = Math.round(m / 60);
+      return h < 24 ? h + 'h ago' : Math.round(h / 24) + 'd ago';
+    };
+    btn.onclick = () => ApexBus.post('graphifyRefresh', {});
+    ApexBus.on('graphifyState', (m) => {
+      const busy = !!(m && m.running);
+      btn.disabled = busy;
+      btn.textContent = busy ? 'Rebuilding…' : 'Refresh graph';
+      stateEl.classList.toggle('gf-stale', !!(m && m.stale) && !busy);
+      if (busy) { stateEl.textContent = 'code graph: rebuilding…'; return; }
+      if (!m || !m.present) { stateEl.textContent = 'code graph: none yet'; return; }
+      stateEl.textContent = 'code graph: ' + (m.indexed ? m.indexed + ' files, ' : '') +
+        'built ' + ago(m.ageMs) + (m.stale ? ' · stale' : '') +
+        (m.phase === 'error' && m.error ? ' · ' + m.error : '');
+      stateEl.title = m.summary || '';
+    });
+    ApexBus.post('graphifyStatus', {});
+  })();
 
   // ---------- AI-bar defaults panel (J21's config tile, app edition) ----------
   // One tile: persona selector + the three dials. Values write `current`
@@ -1284,6 +1362,12 @@ window.ApexChat = (function () {
   return { openRailMenu, scheduleHide, hideRailMenu,
            showDefaults: (persona) => { if (cfgShow) cfgShow(persona); },
            newSeat: (persona) => ApexBus.post('seatCreate', { persona }),
+           // Bring an existing seat to front (used by the briefs panel to open
+           // a brief's persistent builder seat). Returns true if the seat is
+           // mounted; false if it's not there (closed / not yet arrived).
+           focusSeat: (id) => { if (!chats.has(id)) return false; switchTo(id); return true; },
+           // the ACTIVE chat's identity — the wiki pane's digest button reads this
+           activeInfo: () => { const c = chats.get(active); return c ? { sessionId: c.sessionId, title: c.title } : null; },
            // for Safe quit: chats mid-turn or waiting on a permission answer
            busyCount: () => [...chats.values()]
              .filter((c) => !c.dead && (c.busy || c.permQueue.length)).length };

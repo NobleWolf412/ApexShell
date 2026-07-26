@@ -46,14 +46,20 @@ function treeSnapshot(root) {
   return snapshot;
 }
 
-function assertLaunchOrder(personaId) {
-  const kickoff = creator.seatKickoff(personaId);
+// The launch order is unchanged; the PATHS are now absolute (2026-07-25).
+// Relative entries cost real turns — a seated persona guessed <ws>/<id>/ instead
+// of <ws>/personas/<id>/ and had to hunt for its own charter. Absolute paths also
+// free the seat's cwd to be the operator's project instead of the package folder.
+function assertLaunchOrder(personaId, workspace) {
+  const ws = workspace || path.join('C:', 'apex-ws');   // any root: we assert shape, not location
+  const kickoff = creator.seatKickoff(personaId, ws);
+  const at = (...parts) => path.join(ws, ...parts);
   const ordered = [
-    '1. foundation.md',
-    `2. personas/${personaId}/${personaId}.md (authoritative identity)`,
-    `3. personas/${personaId}/memory/MEMORY.md`,
-    `4. personas/${personaId}/scratchpad.md`,
-    `5. personas/${personaId}/collaboration.json if it exists`,
+    '1. ' + at('foundation.md'),
+    '2. ' + at('personas', personaId, personaId + '.md') + ' (authoritative identity)',
+    '3. ' + at('personas', personaId, 'memory', 'MEMORY.md'),
+    '4. ' + at('personas', personaId, 'scratchpad.md'),
+    '5. ' + at('personas', personaId, 'collaboration.json') + ' if it exists',
   ];
   let cursor = -1;
   for (const marker of ordered) {
@@ -62,6 +68,7 @@ function assertLaunchOrder(personaId) {
     cursor = index;
   }
   assert.match(kickoff, /runtime settings, not the persona package/);
+  assert.match(kickoff, /IDENTITY, not your workplace/i);
 }
 
 if (!fs.existsSync(fixtureRoot)) {

@@ -57,4 +57,21 @@ function openLog(name) {
   };
 }
 
-module.exports = { recordChat, chatHistory, openLog };
+/**
+ * Drop wire logs older than `days` days. Wire logs are debug-only (nothing
+ * reads them back), so without a purge they accumulate indefinitely. Called
+ * once at app start.
+ */
+function purgeLogs(days = 14) {
+  let names = [];
+  try { names = fs.readdirSync(LOG_DIR); } catch { return; }
+  const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+  for (const f of names) {
+    if (!f.endsWith('.log')) continue;
+    const p = path.join(LOG_DIR, f);
+    try { if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p); }
+    catch { /* raced with a writer or already gone */ }
+  }
+}
+
+module.exports = { recordChat, chatHistory, openLog, purgeLogs };

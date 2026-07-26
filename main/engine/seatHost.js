@@ -341,9 +341,19 @@ function createSeatHost({ apexRoot, emit, log, onChange, record, projectsRoot,
           entry.seat.send(msg.text);
         }
         // First real message names the chat: "Agent" → "Agent — fix the printer".
-        if (!entry.autoTitled && !msg.text.includes('[seat-launch]')) {
-          const snip = msg.text.replace(/\s+/g, ' ').trim().slice(0, 30);
-          entry.title = entry.persona + ' — ' + snip + (msg.text.length > 30 ? '…' : '');
+        // Invisible <apex-*> envelopes (todo brief, repo brief, seam brief, the
+        // env reminder) ride the first user turn — they are plumbing, never the
+        // name. Stripping only `[seat-launch]` left history a wall of
+        // "Architect — <apex-todo-brief> Seat todo li…" (2026-07-25).
+        // tags may carry attributes (<apex-task id="…">), so match a name then
+        // anything up to the close bracket — not just a bare name
+        const named = msg.text
+          .replace(/<apex-[a-z-]+(?:\s[^>]*)?>[\s\S]*?<\/apex-[a-z-]+>/g, '')   // paired envelopes
+          .replace(/^\s*<[^>]*>\s*/, '')                                        // a stray lone open tag
+          .trim();
+        if (!entry.autoTitled && !msg.text.includes('[seat-launch]') && named) {
+          const snip = named.replace(/\s+/g, ' ').slice(0, 30);
+          entry.title = entry.persona + ' — ' + snip + (named.length > 30 ? '…' : '');
           entry.autoTitled = true;
           post({ type: 'seatTitle', id: msg.id, title: entry.title });
           if (entry.sessionId && record && !entry.local)
@@ -465,7 +475,9 @@ function createSeatHost({ apexRoot, emit, log, onChange, record, projectsRoot,
 }
 
 // Raw stream-json events → the view vocabulary (unchanged from seats.js).
-function routeEvt(evt, post, log) {
+// `learn` is injectable for the hermetic drill; live callers use the module's
+// window store.
+function routeEvt(evt, post, log, learn = learnWindow) {
   switch (evt.type) {
     case 'system':
       if (evt.subtype === 'init') post({
@@ -492,6 +504,17 @@ function routeEvt(evt, post, log) {
       break;
     }
     case 'assistant': {
+      // A `<synthetic>` assistant message is the CLI surfacing an upstream API
+      // failure (server_error / overloaded) after its own retries died. It is
+      // STATUS, not an answer — rendered as a normal bubble it reads like a
+      // real, permanent reply (the 2026-07-20 storm). Emit a distinct apiError
+      // event and nothing else: no text, no context, no tool noise.
+      if (evt.message && evt.message.model === '<synthetic>') {
+        const text = ((evt.message.content || [])
+          .filter((b) => b.type === 'text').map((b) => b.text).join('\n')).trim();
+        post({ type: 'apiError', text, reason: String(evt.error || '') });
+        break;
+      }
       // Live context meter (2026-07-14): every assistant message reports the
       // prompt it just consumed — fresh + cache-read + cache-created tokens ARE
       // the current context footprint (wire-verified against this app's own
@@ -571,13 +594,15 @@ function routeEvt(evt, post, log) {
       // summarizer show up with tiny loads and a 200k window).
       let window = 0, load = -1;
       for (const [name, mu] of Object.entries(evt.modelUsage || {})) {
-        learnWindow(name, mu.contextWindow);
+        learn(name, mu.contextWindow);
         const l = (mu.inputTokens || 0) + (mu.cacheReadInputTokens || 0) +
                   (mu.cacheCreationInputTokens || 0);
         if (l > load) { load = l; window = mu.contextWindow || 0; }
       }
       if (window) post({ type: 'context', window });
-      post({ type: 'result', ok: !evt.is_error });
+      // api_error_status rides the result so the view can tell "the turn failed
+      // upstream (retryable)" apart from "the seat itself broke"
+      post({ type: 'result', ok: !evt.is_error, apiErrorStatus: evt.api_error_status || 0 });
       break;
     }
     case 'rate_limit_event':
@@ -596,4 +621,4 @@ function summarizeInput(tool, input) {
   return s.length > 300 ? s.slice(0, 300) + '…' : s;
 }
 
-module.exports = { createSeatHost };
+module.exports = { createSeatHost, routeEvt };
