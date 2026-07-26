@@ -60,6 +60,10 @@ function parseBackfill(fileText, cap = 200) {
           && !/^\[Image: original \d+x\d+/.test(text))
         msgs.push({ type: 'user', text });
     } else if (o.type === 'assistant') {
+      // `<synthetic>` assistant lines are the CLI's API-error status notes
+      // (server_error/overloaded). They were transient the moment they were
+      // written — a reopened chat must never resurrect one as a real reply.
+      if (o.message.model === '<synthetic>') continue;
       for (const block of o.message.content || []) {
         if (block.type === 'text' && block.text && block.text.trim())
           msgs.push({ type: 'text', text: block.text });
