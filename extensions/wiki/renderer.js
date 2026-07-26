@@ -27,7 +27,10 @@
         '<div class="wikiLabel">ADD ENTRY (intake — free)</div>' +
         '<input class="wikiTitle" placeholder="Entry title" maxlength="120" />' +
         '<textarea class="wikiText" placeholder="Paste the notes / transcript / material to compile…" rows="4"></textarea>' +
-        '<button class="wikiBtn wikiAdd" type="button">Add to queue</button>' +
+        '<div class="wikiRow">' +
+          '<button class="wikiBtn wikiAdd" type="button">Add to queue</button>' +
+          '<button class="wikiBtn wikiDigest" type="button" title="a haiku disposable reads the active chat\'s transcript and queues a summary entry (spends a few tokens)">Digest active chat</button>' +
+        '</div>' +
       '</section>' +
 
       '<section class="wikiCard">' +
@@ -73,6 +76,13 @@
     titleEl.value = ''; textEl.value = '';
   };
   $('.wikiVoiceSet').onclick = () => ApexBus.post('wikiSetVoice', { persona: voiceEl.value.trim() });
+  // transcript -> wiki bridge: digest the chat currently focused in the main view
+  // (the wikiDigestSeat handler existed main-side but had no trigger until now)
+  $('.wikiDigest').onclick = () => {
+    const info = window.ApexChat && ApexChat.activeInfo ? ApexChat.activeInfo() : null;
+    if (!info || !info.sessionId) { ApexToast('No active chat with a session to digest — open one first.'); return; }
+    ApexBus.post('wikiDigestSeat', { sessionId: info.sessionId, title: 'Chat — ' + (info.title || info.sessionId.slice(0, 8)) });
+  };
 
   let searchTimer = null;
   searchEl.oninput = () => {

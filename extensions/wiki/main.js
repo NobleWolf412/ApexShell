@@ -12,7 +12,10 @@ const path = require('path');
 const { Store } = require('./lib/store');
 const { buildPrompt, parseOutput } = require('./lib/compile');
 
-const COMPILE_TIMEOUT_MS = 6 * 60 * 1000;
+// Large entries (design/wiki-pipeline-cost.md §42-44) can run 15-45min end-to-end;
+// a 6min ceiling made the queue thrash. 90min lets the outlier finish and still
+// bounds a truly stuck seat.
+const COMPILE_TIMEOUT_MS = 90 * 60 * 1000;
 
 function register(ctx) {
   const root = path.join(ctx.stateDir, 'store');
@@ -102,6 +105,22 @@ function register(ctx) {
     postStatus();
   }
 
+  // ---- hub capability: the memory sink -------------------------------------
+  // Other main-side modules (war room, briefs, the seat-wrap capture) feed the
+  // wiki through this DIRECT door — bus posts from main never reach main
+  // handlers, so wikiIngest-over-bus was unreachable for them. Pure code, no
+  // model spend: entries land in raw/ and wait for the operator-driven compile.
+  if (ctx.hub && typeof ctx.hub.provide === 'function') {
+    ctx.hub.provide('wiki.ingest', ({ title, text } = {}) => {
+      const t = String(title || '').trim() || 'entry';
+      const body = String(text || '');
+      if (!body.trim()) return null;
+      const stem = store.ingest(t, body);
+      postStatus();
+      return stem;
+    });
+  }
+
   // ---- bus verbs ----
   ctx.bus.on('wikiStatus', () => postStatus());
   ctx.bus.on('wikiIngest', (m) => {
@@ -114,6 +133,64 @@ function register(ctx) {
   });
   ctx.bus.on('wikiCompileNext', () => runQueue(false));
   ctx.bus.on('wikiCompileAll', () => runQueue(true));
+
+  // Transcript -> wiki bridge. Operator-driven: fire `wikiDigestSeat` with a
+  // sessionId (and optional title) and a disposable haiku reads that chat's
+  // JSONL transcript, writes a summary, and ingests it as a raw entry that the
+  // usual compile flow can then promote. Kept manual (no seatClose auto-hook)
+  // so throwaway seats don't spend tokens on close.
+  ctx.bus.on('wikiDigestSeat', (m) => {
+    const sessionId = String((m && m.sessionId) || '').trim();
+    if (!sessionId) { ctx.bus.post('toast', { text: 'Digest needs a sessionId.' }); return; }
+    if (typeof ctx.seats.readTranscript !== 'function') {
+      ctx.bus.post('toast', { text: 'Transcript service unavailable — cannot digest.' });
+      return;
+    }
+    const bf = ctx.seats.readTranscript(sessionId, 400);
+    if (!bf || !bf.messages.length) {
+      ctx.bus.post('toast', { text: 'No transcript found for that session.' });
+      return;
+    }
+    // Cap at ~60k chars so the digest prompt itself stays bounded; the model
+    // sees the tail of the chat, which is where decisions land.
+    const joined = bf.messages
+      .map((x) => (x.type === 'user' ? '**operator:** ' : '**seat:** ') + x.text)
+      .join('\n\n');
+    const trimmed = joined.length > 60000 ? joined.slice(-60000) : joined;
+    const title = String((m && m.title) || '').trim() ||
+      ('seat-' + sessionId.slice(0, 8));
+    const prompt =
+      'Digest this chat transcript into a concise wiki entry (200-500 words). ' +
+      'Capture: what was decided, files/paths touched, outcomes, and any ' +
+      'follow-ups. Skip small talk and tool chatter. Return ONLY markdown ' +
+      '(no preamble, no code fence).\n\n' + trimmed;
+
+    let buf = '', delta = '', done = false;
+    const finish = (ok, text) => {
+      if (done) return; done = true;
+      try { ctrl.close(); } catch { /* */ }
+      if (!ok || !text) {
+        ctx.bus.post('toast', { text: 'Digest produced nothing.' });
+        return;
+      }
+      const stem = store.ingest(title, text);
+      ctx.bus.post('toast', { text: 'Digested → wiki entry: ' + stem });
+      postStatus();
+    };
+    const ctrl = ctx.seats.startDisposable({
+      model: 'haiku',
+      onEvent: (ev) => {
+        if (!ev || done) return;
+        if (ev.type === 'text') buf += (buf ? '\n\n' : '') + (ev.text || '');
+        else if (ev.type === 'delta') delta += ev.text || '';
+        else if (ev.type === 'result') finish(ev.ok !== false, (buf || delta).trim());
+        else if (ev.type === 'dead') finish(false, '');
+      },
+    });
+    ctrl.send(prompt);
+    ctx.bus.post('toast', { text: 'Digesting session ' + sessionId.slice(0, 8) + '…' });
+  });
+
   ctx.bus.on('wikiStop', () => {
     stopAll = true;
     if (active) { try { active.controller.close(); } catch { /* */ } active = null; }
