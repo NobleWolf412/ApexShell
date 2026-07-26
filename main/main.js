@@ -12,6 +12,7 @@ const bus = require('./bus');
 const theme = require('./theme');
 const monitors = require('./monitors');
 const seats = require('./seats');
+const graphify = require('./graphify');
 const terminal = require('./terminal');
 const artifacts = require('./artifacts');
 const extensions = require('./extensions');
@@ -111,7 +112,10 @@ function createWindow() {
   theme.register();
   monitors.register();
   seats.register();
-  extensions.register({ seats: seats.extensionApi, usage: { claudeSnapshot: usage.claudeSnapshot } });
+  // the code-graph lane: on-demand rebuilds for whatever project is active
+  graphify.register({ bus, log: (l) => console.log(l), activeProject: seats.defaultCwd });
+  extensions.register({ seats: seats.extensionApi, usage: { claudeSnapshot: usage.claudeSnapshot },
+                        hub: require('./hub') });   // direct main->main capability doors (bus posts don't loop back)
   terminal.register({ cwd: seats.defaultCwd });
   liveUpdate.register(() => win);
   liveUpdate.consumeRestore();
@@ -285,6 +289,7 @@ app.on('window-all-closed', () => {
   try { liveUpdate.dispose(); } catch (e) { console.error('liveUpdate.dispose:', e.message); }
   try { monitors.dispose(); } catch (e) { console.error('monitors.dispose:', e.message); }
   try { seats.dispose(); } catch (e) { console.error('seats.dispose:', e.message); }
+  try { graphify.dispose(); } catch (e) { console.error('graphify.dispose:', e.message); }
   try { terminal.dispose(); } catch (e) { console.error('terminal.dispose:', e.message); }
   try { artifacts.dispose(); } catch (e) { console.error('artifacts.dispose:', e.message); }
   try { extensions.dispose(); } catch (e) { console.error('extensions.dispose:', e.message); }
