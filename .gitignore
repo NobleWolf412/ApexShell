@@ -7,8 +7,16 @@ seatconfig.json
 theme.json
 background.json
 main/monitors/panes.json
+main/monitors/panes.json.bak
 
 *.log
 *.tmp
 .DS_Store
 Thumbs.db
+
+# Generated tool output + dev-session workspaces — never source.
+graphify-out/
+war-room/
+.serena/
+.claude/
+.worktrees/
