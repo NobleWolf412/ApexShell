@@ -21,7 +21,7 @@ const est = (s) => Math.ceil(String(s || '').length / 4);
 const promptCost = (s) => est(s) + 250;  // ~250-token reply allowance (audit.js formula)
 
 function createSession({ topic, config }) {
-  const cfg = Object.assign({ rounds: 3, budget: 55000, models: {}, pack: { forRole: () => '' } }, config || {});
+  const cfg = Object.assign({ rounds: 3, budget: 55000, models: {}, pack: { forRole: () => '' }, charters: {} }, config || {});
   const phases = phasesFor(cfg.rounds);
 
   const state = {
@@ -97,7 +97,8 @@ function createSession({ topic, config }) {
     // is charged here so the budget governor sees it.
     const prompt = state.spoken[persona]
       ? roundPrompt
-      : prompts.buildKickoff(persona, { topic: state.topic, pack: cfg.pack.forRole(persona) }) + '\n\n' + roundPrompt;
+      : prompts.buildKickoff(persona, { topic: state.topic, pack: cfg.pack.forRole(persona),
+          charterOverride: cfg.charters && cfg.charters[persona] }) + '\n\n' + roundPrompt;
     const cost = promptCost(prompt);
 
     // Budget governor. Before converge, an over-budget send collapses the room
