@@ -63,6 +63,33 @@ function resolveClaudeLaunch() {
   return { command: 'claude', shell: true };
 }
 
+// CLI-compat, same pattern as the `manual`→`default` translation below: the CLI
+// resolves `opus`/`sonnet`/`haiku` as aliases but NOT `fable` — a bare `--model
+// fable` fails with "no access" even on accounts that have Fable. The full model
+// id always resolves. Apex keeps speaking `fable` internally (dials, seatconfig);
+// translate only here at the CLI boundary.
+const CLI_MODEL_ALIAS = { fable: 'claude-fable-5' };
+const cliModel = (m) => CLI_MODEL_ALIAS[m] || m;
+
+// MCP tool budget (wire-measured 2026-07-25). A seat loads 75 tools by default;
+// 35 of them are personal-productivity connectors with nothing to do with the
+// work an Apex seat does — and every tool's schema rides EVERY turn's prompt.
+//
+// The trap: `--tools ""` strips only BUILT-IN tools. MCP tools walk straight
+// past it, so a War Room disposable — tool-less by contract, and running on a
+// hard token ceiling — still carried 45 MCP schemas per turn.
+//
+// Denial matches a SERVER PREFIX (a bare "mcp__" matches nothing, verified).
+const NON_CODE_MCP = [
+  'mcp__claude_ai_Gmail',
+  'mcp__claude_ai_Google_Calendar',
+  'mcp__claude_ai_Google_Drive',
+  'mcp__claude_ai_Sentry',
+];
+// Code-intelligence servers a working seat SHOULD keep: symbol navigation and
+// the dependency graph. Disposables (text in / text out) get neither.
+const CODE_MCP = ['mcp__graphify', 'mcp__serena'];
+
 function buildArgs({ resume, model, effort, permissionMode, noSessionPersistence, tools,
                      shell }) {
   const args = [
@@ -80,8 +107,12 @@ function buildArgs({ resume, model, effort, permissionMode, noSessionPersistence
   // join as the documented empty value instead of disappearing.
   if (tools === '') args.push('--tools', shell ? '""' : '');
   else if (tools !== undefined) args.push('--tools', tools);
+  // Trim the MCP tool budget (see NON_CODE_MCP above). A tool-less disposable
+  // sheds every server; a working seat keeps graphify/serena and sheds the rest.
+  const denied = tools === '' ? NON_CODE_MCP.concat(CODE_MCP) : NON_CODE_MCP;
+  args.push('--disallowed-tools', denied.join(','));
   if (resume) args.push('--resume', resume);
-  if (model) args.push('--model', model);
+  if (model) args.push('--model', cliModel(model));
   if (effort) args.push('--effort', effort);
   // ALWAYS explicit (J21/J28) — and the fallback is the prompt-for-everything
   // mode, never a don't-ask mode. The shipped-`auto` default was R20's whole story.
@@ -176,6 +207,7 @@ function startSeat({ cwd, log, onEvent, onExit, resume, model, effort, permissio
     /** Change THIS seat's model live (bundle-verified 2.1.207:
      *  `setModel(e){ this.request({subtype:"set_model", model:e}) }`). */
     setModel(model) {
+      model = cliModel(model);   // same CLI boundary translation as buildArgs
       write({
         type: 'control_request',
         request_id: `apex-setmodel-${Date.now()}`,
