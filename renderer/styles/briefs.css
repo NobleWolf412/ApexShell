@@ -1,0 +1,59 @@
+/* Briefs dock pane — theme-var driven, mirrors war-room's card idiom. */
+.bfBody { padding: 12px 12px 16px; overflow-y: auto; font-size: 12.5px; color: var(--text); }
+.bfKicker { font-size: 10px; letter-spacing: .12em; color: var(--faint); margin-bottom: 6px; }
+.bfNote { font-size: 11px; line-height: 1.45; color: var(--dim); margin: 0 0 12px; }
+
+.bfRow { display: flex; gap: 6px; align-items: center; }
+.bfBtn { border: 1px solid var(--edge); background: var(--bg); color: var(--dim); border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+.bfBtn:hover { color: var(--text); border-color: var(--accent); }
+.bfTopRow { margin-bottom: 10px; }
+.bfNew { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); color: var(--text); border-color: var(--accent); }
+.bfFilter { flex: 1; }
+
+.bfBody input, .bfBody textarea, .bfBody select {
+  box-sizing: border-box; background: var(--bg); color: var(--text);
+  border: 1px solid var(--edge); border-radius: 6px; padding: 6px 8px; font: inherit; outline: none;
+}
+.bfBody input:focus, .bfBody textarea:focus, .bfBody select:focus { border-color: var(--accent); }
+
+.bfEmpty { color: var(--dim); font-size: 11.5px; padding: 12px; text-align: center; border: 1px dashed var(--edge); border-radius: 6px; }
+
+.bfCard { background: var(--surface); border: 1px solid var(--edge); border-radius: 8px; padding: 10px; margin-bottom: 8px; }
+.bfCard.bf-open { border-color: var(--accent); }
+.bfHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bfTitleBtn { flex: 1; text-align: left; background: transparent; border: none; color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; padding: 0; }
+.bfTitleBtn:hover { color: var(--accent); }
+.bfMeta { font-size: 10.5px; color: var(--faint); margin-top: 4px; word-break: break-all; }
+.bfSeam { color: var(--accent); }
+
+.bfPill { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; border: 1px solid var(--edge); border-radius: 4px; padding: 2px 6px; color: var(--dim); }
+.bfPill-approved { color: color-mix(in srgb, var(--accent) 80%, var(--text)); border-color: var(--accent); }
+.bfPill-building { color: #e0a458; border-color: #e0a458; }
+.bfPill-built    { color: #5cc08a; border-color: #5cc08a; }
+
+.bfDetail { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--edge); }
+.bfSpec { max-height: 260px; overflow: auto; background: var(--bg); border: 1px solid var(--edge); border-radius: 6px; padding: 8px; font-size: 11.5px; white-space: pre-wrap; word-break: break-word; margin: 0 0 8px; }
+.bfSpecEdit { width: 100%; margin-bottom: 6px; font-family: inherit; font-size: 11.5px; resize: vertical; }
+.bfSpecBtns { margin-bottom: 8px; }
+
+.bfActions { flex-wrap: wrap; margin-bottom: 8px; }
+.bfActions .bfStatusSel { margin-left: auto; }
+
+.bfConvene { background: var(--bg); border: 1px dashed var(--edge); border-radius: 6px; padding: 8px; margin-bottom: 8px; }
+.bfConLabel { font-size: 10.5px; color: var(--faint); margin-bottom: 6px; }
+.bfConPersonas, .bfConNote { width: 100%; margin-bottom: 6px; }
+
+.bfHist { margin-top: 6px; }
+.bfHistLabel { font-size: 10px; letter-spacing: .1em; color: var(--faint); margin-bottom: 4px; }
+.bfHistRow { display: flex; gap: 6px; font-size: 10.5px; color: var(--dim); padding: 2px 0; align-items: baseline; }
+.bfHistTs { color: var(--faint); flex: 0 0 auto; }
+.bfHistActor { color: var(--text); flex: 0 0 auto; }
+.bfHistAction { color: var(--faint); flex: 0 0 auto; }
+.bfHistNote { color: var(--dim); flex: 1 1 auto; font-style: italic; }
+
+/* live seam window under a convened brief */
+.bfSeamBox { margin: 8px 0; padding: 8px; border: 1px dashed var(--edge); border-radius: 6px; }
+.bfSeamMsgs { max-height: 180px; overflow-y: auto; margin: 6px 0; }
+.bfSeamMsg { font-size: 11.5px; line-height: 1.45; margin-bottom: 6px; color: var(--text); }
+.bfSeamMsg b { color: var(--accent); }
+.bfSeamSay { flex: 1 1 auto; margin: 0; }

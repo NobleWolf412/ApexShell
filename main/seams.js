@@ -52,6 +52,9 @@ function sanitizeSeam(raw) {
     title: str(raw.title, MAX_TITLE) || '(untitled seam)',
     status: STATUSES.has(raw.status) ? raw.status : 'active',
     created: typeof raw.created === 'number' ? raw.created : Date.now(),
+    // Back-ref to a brief that convened this seam. Set by briefs.js at create
+    // time so seam close can look up the brief directly instead of scanning.
+    briefId: str(raw.briefId, 40),
     participants: [], messages: [],
   };
   const seen = new Set();
@@ -112,6 +115,7 @@ function saveSeam(seam) {
 function broadcast() {
   deps.bus.post('seamList', { seams: loadAll().map((s) => ({
     id: s.id, title: s.title, status: s.status, created: s.created,
+    briefId: s.briefId,
     participants: s.participants.map((p) => ({
       label: p.label, persona: p.persona, sessionId: p.sessionId,
       open: !!liveSeatFor(p),
@@ -284,16 +288,19 @@ function onSeatEvent(m) {
 function seatClosed(seatId) { seatState.delete(seatId); }
 
 // ---------- panel verbs ----------
+// Returns the new seam's id (briefs.js calls this directly via its createSeam
+// dep to bind brief<->seam at create time); null/undefined when nothing spawned.
 function handleCreate(msg) {
   const title = str(msg.title, MAX_TITLE);
-  if (!title) return;
+  if (!title) return null;
   const seam = { id: mintId(), title, status: 'active', created: Date.now(),
+                 briefId: str(msg && msg.briefId, 40),
                  participants: [], messages: [] };
   for (const r of Array.isArray(msg.recipients) ? msg.recipients.slice(0, 6) : [])
     addParticipant(seam, r);
   if (!seam.participants.length) {
     deps.bus.post('toast', { text: 'seam needs at least one recipient' });
-    return;
+    return null;
   }
   const text = str(msg.text, MAX_MSG);
   if (text) seam.messages.push({ ts: Date.now(), from: 'Operator', text });
@@ -301,6 +308,7 @@ function handleCreate(msg) {
   broadcast();
   resolvePending();
   deliverAll();
+  return seam.id;
 }
 
 function handleSend(msg) {
@@ -387,5 +395,6 @@ function register(d) {
 }
 
 module.exports = { register, onSeatEvent, seatClosed,
+                   createSeam: handleCreate,   // direct door for briefs.js (main->main; bus posts don't loop back)
                    _drill: { sanitizeSeam, loadAll, seatState,
                              handleSeatCreate, handleSeatCreateFile } };
