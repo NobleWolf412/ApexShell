@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="styles/shell.css">
 <link rel="stylesheet" href="styles/monitors.css">
 <link rel="stylesheet" href="styles/chat.css">
+<link rel="stylesheet" href="styles/briefs.css">
 <link rel="stylesheet" href="lib/xterm/xterm.css">
 <link rel="stylesheet" href="styles/theme.css">
 </head>
@@ -97,6 +98,18 @@
       <div class="railUsage" id="railUsage"></div>
     </div>
     <div class="paneBody">
+      <!-- WHERE the agents work. Every new seat (blank, persona, brief builder,
+           seam participant) opens in the active project. -->
+      <div class="paneTitle">PROJECT &#8212; where new seats open</div>
+      <div id="wsPicker">
+        <select id="wsSelect"></select>
+        <button id="wsAdd" type="button" title="choose another project folder">Add folder…</button>
+        <div id="wsPath" class="wsPath"></div>
+        <div id="gfRow">
+          <span id="gfState">code graph: —</span>
+          <button id="gfRefresh" type="button" title="re-extract this project's code graph (no AI, a few seconds)">Refresh graph</button>
+        </div>
+      </div>
       <div class="paneTitle">AI &#8212; seat defaults</div>
       <div id="seatCfg"></div>
       <div class="paneNote">These are LAUNCH values &#8212; they apply to the next
@@ -139,6 +152,7 @@
 <script src="tables.js"></script>
 <script src="todoPane.js"></script>
 <script src="chatView.js"></script>
+<script src="briefsView.js"></script>
 <script src="viewer.js"></script>
 <script src="usage.js"></script>
 <script src="shell.js"></script>

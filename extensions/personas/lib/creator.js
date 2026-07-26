@@ -121,15 +121,24 @@ function createPackage(workspace, draft) {
   }
 }
 
-function seatKickoff(personaId) {
+// ABSOLUTE paths, deliberately. "workspace-relative" cost real turns: a seated
+// persona guessed <workspace>/<id>/ instead of <workspace>/personas/<id>/, then
+// had to hunt for its own charter (observed live 2026-07-25 — 32 reads, most of
+// them the seating ritual). Absolute paths also free the seat's cwd to be the
+// PROJECT the operator is working on, instead of the persona package folder.
+function seatKickoff(personaId, workspace) {
+  const at = (...parts) => path.join(workspace, ...parts);
   return [
     `[seat-launch] You are being seated as the portable persona “${personaId}”.`,
-    'Load and follow these workspace-relative files in order:',
-    '1. foundation.md',
-    `2. personas/${personaId}/${personaId}.md (authoritative identity)`,
-    `3. personas/${personaId}/memory/MEMORY.md`,
-    `4. personas/${personaId}/scratchpad.md`,
-    `5. personas/${personaId}/collaboration.json if it exists`,
+    'Load and follow these files in order (absolute paths — read them as given):',
+    `1. ${at('foundation.md')}`,
+    `2. ${at('personas', personaId, personaId + '.md')} (authoritative identity)`,
+    `3. ${at('personas', personaId, 'memory', 'MEMORY.md')}`,
+    `4. ${at('personas', personaId, 'scratchpad.md')}`,
+    `5. ${at('personas', personaId, 'collaboration.json')} if it exists`,
+    'Those files are your IDENTITY, not your workplace: your working directory is the ' +
+    'project the operator is working in. Write memory/scratchpad updates back to the ' +
+    'absolute paths above; do all project work in the working directory.',
     'Provider, model, credentials, and live permissions come from Apex runtime settings, not the persona package.',
     'Confirm you are seated in one short line, then wait for the user’s actual work.',
   ].join('\n');
@@ -150,8 +159,11 @@ function listPresets(workspace) {
       name: displayName,
       letter: displayName[0].toUpperCase(),
       title: 'New chat — ' + displayName,
-      kickoff: seatKickoff(entry.name),
-      cwd: root,
+      kickoff: seatKickoff(entry.name, root),
+      // NO cwd pin: the persona package is reached by absolute path in the
+      // kickoff, so the seat opens in the operator's ACTIVE PROJECT (seatCwd
+      // falls through to defaultCwd → the workspace picker). Pinning cwd here
+      // is what made every persona seat start in apex\personas.
     });
   }
   return presets.sort((a, b) => a.name.localeCompare(b.name));

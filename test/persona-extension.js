@@ -1033,7 +1033,9 @@ function completeDisposableTest(bus, draft, disposableSeat) {
       const toolsIndex = disposableArgs.indexOf('--tools');
       assert.notEqual(toolsIndex, -1);
       assert.equal(disposableArgs[toolsIndex + 1], '');
-      assert.deepEqual(disposableArgs.slice(-2), ['--permission-mode', 'manual']);
+      // Apex-internal `manual` translates to the CLI's `default` at the boundary
+      // (747bc82: newer `claude` renamed manual -> default and rejects `manual`)
+      assert.deepEqual(disposableArgs.slice(-2), ['--permission-mode', 'default']);
       const shellArgs = actualClaude.buildArgs({ tools: '', permissionMode: 'manual', shell: true });
       assert.equal(shellArgs[shellArgs.indexOf('--tools') + 1], '""');
       const resolvedClaude = actualClaude.resolveClaudeLaunch();
@@ -1115,10 +1117,15 @@ function completeDisposableTest(bus, draft, disposableSeat) {
       const presets = creator.listPresets(workspace);
       assert.equal(presets.length, 1);
       assert.equal(presets[0].name, 'Rowan');
-      assert.equal(presets[0].cwd, workspace);
-      assert.match(presets[0].kickoff, /foundation\.md/);
-      assert.match(presets[0].kickoff, /personas\/rowan\/rowan\.md/);
+      // 2026-07-25: a preset no longer pins cwd. The persona package is reached
+      // by ABSOLUTE path in the kickoff, which frees the seat's working directory
+      // to be the operator's active project (seatCwd → defaultCwd → the workspace
+      // picker). Pinning cwd here made every persona seat open in apex\personas.
+      assert.equal(presets[0].cwd, undefined);
+      assert.ok(presets[0].kickoff.includes(path.join(workspace, 'foundation.md')));
+      assert.ok(presets[0].kickoff.includes(path.join(workspace, 'personas', 'rowan', 'rowan.md')));
       assert.match(presets[0].kickoff, /runtime settings, not the persona package/);
+      assert.match(presets[0].kickoff, /IDENTITY, not your workplace/i);
     });
 
     await gate('permanent creation never overwrites and rolls back invalid output', () => {

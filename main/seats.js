@@ -12,7 +12,14 @@ const store = require('./store');
 const artifacts = require('./artifacts');
 const todo = require('./todo');
 const seams = require('./seams');
+const briefs = require('./briefs');
+const hub = require('./hub');
+const { chooseDirectory } = require('./extensionServices');
 const { createSeatHost } = require('./engine/seatHost');
+const { SEAT_WRAPUP_PROMPT } = require('./engine/claudeSeat');
+const transcripts = require('./engine/transcripts');
+
+const TRANSCRIPTS_ROOT = path.join(os.homedir(), '.claude', 'projects');
 
 // ---- seat presets: the shell ships ZERO named seats. Extensions register a
 // named rail button + kickoff prompt + optional working directory/wrap prompt.
@@ -92,6 +99,13 @@ const extensionApi = {
     if (!host) throw new Error('Seat engine is unavailable.');
     return host.createDisposable(options || {});
   },
+  // Read a session's transcript straight off disk. Returns
+  // { file, messages, context } or nulls when missing; never throws. Extensions
+  // that want to digest a chat (e.g. wiki bridge) use this to skip building
+  // their own transcript reader.
+  readTranscript(sessionId, cap = 200) {
+    return transcripts.backfill(sessionId, TRANSCRIPTS_ROOT, cap);
+  },
 };
 
 // Bare default: the configured workspace folder (seatconfig `_workspace`),
@@ -105,6 +119,50 @@ function defaultCwd() {
   return os.homedir();
 }
 const seatCwd = (persona) => (presets.get(persona) || {}).cwd || defaultCwd();
+
+// ---- workspaces: WHERE the agents work ------------------------------------
+// `_workspace` is the active project (defaultCwd reads it); `_workspaces` is the
+// remembered list behind the picker. The list existed in seatconfig.json for
+// months with nothing reading or writing it and no UI — every seat silently
+// landed in a scratch dir (or, for personas, their own package folder).
+const readWorkspaces = () => {
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { /* defaults */ }
+  const seen = new Set();
+  const list = [];
+  for (const w of Array.isArray(cfg._workspaces) ? cfg._workspaces : []) {
+    const p = w && typeof w.path === 'string' ? w.path : '';
+    if (!p || seen.has(p.toLowerCase())) continue;
+    seen.add(p.toLowerCase());
+    list.push({ name: (w.name && String(w.name)) || path.basename(p) || p,
+                path: p, missing: !fs.existsSync(p) });
+  }
+  return { list, active: typeof cfg._workspace === 'string' ? cfg._workspace : '' };
+};
+
+function postWorkspaces() {
+  const { list, active } = readWorkspaces();
+  bus.post('workspaceList', { workspaces: list, active, resolved: defaultCwd() });
+}
+
+// Set the active project (and remember it in the list). Returns false when the
+// path is not a usable directory — a bad cwd must never reach a spawn.
+function setWorkspace(dir, label) {
+  if (typeof dir !== 'string' || !dir) return false;
+  let stat = null;
+  try { stat = fs.statSync(dir); } catch { return false; }
+  if (!stat.isDirectory()) return false;
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { /* fresh */ }
+  cfg._workspace = dir;
+  if (!Array.isArray(cfg._workspaces)) cfg._workspaces = [];
+  if (!cfg._workspaces.some((w) => w && typeof w.path === 'string' &&
+                                   w.path.toLowerCase() === dir.toLowerCase()))
+    cfg._workspaces.push({ name: label || path.basename(dir) || dir, path: dir });
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2));
+  cwdOverride = null;   // an explicit pick outranks any extension-set override
+  return true;
+}
 
 // Per-persona launch config (J21/J23): `current` = live dials for the next
 // launch, `default` = that persona's saved default. Moved home to app/ when
@@ -138,7 +196,66 @@ function launchFor(persona) {
 let host = null;
 let createFromMessage = null;
 
+// ---- memory spine: wrap capture + repo briefing ----------------------------
+// wrapWatch: seatId -> 'armed' (wrap requested) | 'sent' (the wrap turn's user
+// echo has posted; the NEXT result is the close-out reply). The engine posts a
+// synthetic seatEvt user turn only for wraps (seatHost seatWrap), which is what
+// lets this stay precise even when a wrap lands behind an in-flight turn.
+const wrapWatch = new Map();
+
+// After a wrap turn completes, lift the seat's close-out reply off its transcript
+// and feed it to the wiki sink (hub door — soft no-op when the wiki is absent).
+// Pure code: the wrap turn was already paid for by End Session; this just stops
+// its summary evaporating with the closed tab.
+function captureWrap(seatId) {
+  setTimeout(() => {
+    try {
+      const entry = host.list().find((s) => s.id === seatId);
+      if (!entry || !entry.sessionId) return;
+      const bf = transcripts.backfill(entry.sessionId, TRANSCRIPTS_ROOT, 40);
+      const msgs = (bf && bf.messages) || [];
+      let last = msgs.length - 1;
+      while (last >= 0 && msgs[last].type === 'user') last -= 1;   // trailing user turns can't be the reply
+      if (last < 1) return;
+      const userBefore = msgs.slice(0, last).reverse().find((x) => x.type === 'user');
+      const wrapText = wrapOverride || SEAT_WRAPUP_PROMPT;
+      // the reply only counts when it actually answers the wrap prompt — an
+      // in-flight turn that finished after the wrap click must not be archived
+      if (!userBefore || !userBefore.text.startsWith(wrapText.slice(0, 40))) return;
+      const reply = (msgs[last].text || '').trim();
+      if (reply.length < 60) return;                                // a shrug isn't memory
+      const stem = hub.call('wiki.ingest', {
+        title: 'Session wrap — ' + (entry.title || entry.persona || 'Seat'),
+        text: reply,
+      });
+      if (stem) bus.post('toast', { text: 'Session wrap archived to wiki: ' + stem });
+    } catch { /* capture is best-effort; closing the seat must never fail */ }
+  }, 1200);   // the CLI flushes the transcript at turn end; give it a beat
+}
+
+// One appended paragraph for seats that already launch with a kickoff: where
+// this repo's knowledge graph and the operator's shared wiki live. Pure
+// mechanical pointers (~40 tokens) — the seat decides whether to read them.
+// Never invents a kickoff for blank seats (that would spend a model turn).
+function repoBriefing(cwd) {
+  const lines = [];
+  try {
+    if (cwd && fs.existsSync(path.join(cwd, 'graphify-out', 'graph.json')))
+      lines.push('This repo has a knowledge graph: graphify-out/GRAPH_REPORT.md (overview) and ' +
+        'graphify-out/graph.json (full graph). Consult it before broad code exploration.');
+  } catch { /* unreadable repo — skip */ }
+  try {
+    const pages = path.join(__dirname, '..', 'state', 'extensions', 'wiki', 'store', 'wiki');
+    if (fs.existsSync(pages) && fs.readdirSync(pages).some((f) => f.endsWith('.md')))
+      lines.push('The operator\'s shared wiki (durable decisions and project history) lives at: ' +
+        pages + ' — search it when past context would help.');
+  } catch { /* no wiki yet — skip */ }
+  return lines.length ? '\n\n<apex-repo-brief>\n' + lines.join('\n') + '\n</apex-repo-brief>' : '';
+}
+const withBriefing = (kickoff, cwd) => (kickoff ? kickoff + repoBriefing(cwd) : null);
+
 function register() {
+  store.purgeLogs();                  // wire logs are debug-only; drop stale files
   const wireLog = store.openLog('seats');
   host = createSeatHost({
     apexRoot: defaultCwd(),          // fallback only — every create passes cwd
@@ -146,6 +263,15 @@ function register() {
     emit: (m) => {
       todo.onSeatEvent(m);                         // seat lifecycle → todo tracker (J90)
       seams.onSeatEvent(m);                        // seat lifecycle → seam channels
+      briefs.onSeatEvent(m);                       // seat lifecycle → brief (builder sessionId)
+      // wrap watcher: the engine's synthetic user echo marks the wrap turn's
+      // start; the next result is its reply — capture it for the wiki sink
+      if (m.type === 'seatEvt' && wrapWatch.has(m.id)) {
+        const phase = wrapWatch.get(m.id);
+        if (m.m.type === 'user' && phase === 'armed') wrapWatch.set(m.id, 'sent');
+        else if (m.m.type === 'result' && phase === 'sent') { wrapWatch.delete(m.id); captureWrap(m.id); }
+        else if (m.m.type === 'dead') wrapWatch.delete(m.id);
+      }
       if (m.type === 'seatEvt' && m.m.type === 'artifactCandidate') {
         artifacts.candidate(m.id, m.m.path);       // app-level concern, not engine
         return;
@@ -187,13 +313,37 @@ function register() {
       if (!preset) return null;
       const launch = launchFor(persona);
       if (launch.model === 'codex') {
-        return host.create(preset.kickoff || null, title || ('New chat - ' + persona),
+        return host.create(withBriefing(preset.kickoff || null, seatCwd(persona)), title || ('New chat - ' + persona),
           { persona, cwd: seatCwd(persona),
             launch: { model: 'codex', codexModel: launch.codexModel,
                       effort: launch.effort, permissionMode: launch.permissionMode } });
       }
-      return host.create(preset.kickoff || null, title || ('New chat - ' + persona),
+      return host.create(withBriefing(preset.kickoff || null, seatCwd(persona)), title || ('New chat - ' + persona),
         { persona, cwd: seatCwd(persona), launch });
+    } });
+
+  // briefs: living spec artifacts that bind a war-room idea (or bare seed) to
+  // ONE persistent builder seat. War Room's "Build →" posts briefCreate; the
+  // brief owns the seat, seams convened from it feed spec diffs back on close.
+  // createBuilderSeat is the door briefs.js drives to spawn its builder seat —
+  // launch dials come from the persona's saved config (launchFor), the brief
+  // text becomes the FIRST user turn (kickoff), and cwd is the brief's repo.
+  briefs.register({ host, bus,
+    stateDir: path.join(__dirname, '..', 'state', 'briefs'),
+    log: (l) => wireLog(l),
+    // direct main->main door into seams (bus posts from main never reach main
+    // handlers, so briefConvene cannot drive seamCreate over the bus)
+    createSeam: (msg) => seams.createSeam(msg),
+    createBuilderSeat: (persona, title, cwd, firstUserText) => {
+      const p = persona || 'Seat';
+      const launch = launchFor(p);
+      const useCwd = (cwd && fs.existsSync(cwd)) ? cwd
+        : (presets.get(p) ? seatCwd(p) : defaultCwd());
+      // The brief text rides in as the kickoff (first user turn — visible in
+      // chat, revisable). Preset persona-seating is intentionally skipped:
+      // the brief IS the seating context for a builder seat.
+      return host.create(withBriefing(firstUserText || null, useCwd), title || ('Brief - ' + p),
+        { persona: p, cwd: useCwd, launch });
     } });
 
   // view → engine (exact types — the engine validates its own set again).
@@ -202,11 +352,12 @@ function register() {
   // seatSend detours through the todo brief: the seat's todo-file path rides
   // the FIRST user turn invisibly (the env-brief lane — '<' prefix).
   for (const t of ['seatPerm', 'seatStop', 'seatMode',
-                   'seatModel', 'seatPtyInput', 'seatPtyResize', 'seatReplay',
-                   'seatWrap'])
+                   'seatModel', 'seatPtyInput', 'seatPtyResize', 'seatReplay'])
     bus.on(t, (msg) => host.handle(msg));
+  // seatWrap is watched: the close-out reply gets archived to the wiki (memory spine)
+  bus.on('seatWrap', (msg) => { wrapWatch.set(msg.id, 'armed'); host.handle(msg); });
   bus.on('seatSend', (msg) => host.handle(todo.briefOnFirstSend(msg)));
-  bus.on('seatClose', (msg) => { artifacts.seatClosed(msg.id); todo.seatClosed(msg.id); seams.seatClosed(msg.id); host.handle(msg); });
+  bus.on('seatClose', (msg) => { artifacts.seatClosed(msg.id); todo.seatClosed(msg.id); seams.seatClosed(msg.id); briefs.seatClosed(msg.id); host.handle(msg); });
 
   createFromMessage = (msg) => {
     if (msg.terminal) {
@@ -247,7 +398,7 @@ function register() {
         if (hit && hit.title) ctitle = hit.title;
       }
       host.create(
-        (p && !msg.resume) ? (p.kickoff || null) : null,
+        withBriefing((p && !msg.resume) ? (p.kickoff || null) : null, seatCwd(persona)),
         ctitle,
         { persona: persona || 'Seat', cwd: seatCwd(persona), resume: msg.resume,
           launch: { model: 'codex', codexModel: launch.codexModel,
@@ -287,11 +438,42 @@ function register() {
     // seats only. An unknown/retired preset name still opens a plain seat.
     const preset = presets.get(persona);
     host.create(
-      (preset && !msg.resume) ? (preset.kickoff || null) : null,
+      withBriefing((preset && !msg.resume) ? (preset.kickoff || null) : null, seatCwd(persona)),
       title,
       { persona: persona || 'Seat', cwd: seatCwd(persona), launch, resume: msg.resume });
   };
   bus.on('seatCreate', createFromMessage);
+
+  // ---- workspace picker: the one place the operator says WHERE work happens
+  bus.on('workspaceGet', () => postWorkspaces());
+  bus.on('workspaceSet', (msg) => {
+    if (!setWorkspace(msg && msg.path, msg && msg.name)) {
+      bus.post('toast', { text: 'That folder is not available: ' + ((msg && msg.path) || '(none)') });
+      postWorkspaces();
+      return;
+    }
+    bus.post('toast', { text: 'Project: ' + path.basename(defaultCwd()) + ' — new seats open here.' });
+    postWorkspaces();
+  });
+  bus.on('workspacePick', async () => {
+    const { dialog } = require('electron');
+    const dir = await chooseDirectory(dialog, { title: 'Choose the project folder agents work in' });
+    if (!dir) return;
+    if (!setWorkspace(dir)) { bus.post('toast', { text: 'Could not use that folder.' }); return; }
+    bus.post('toast', { text: 'Project: ' + path.basename(dir) + ' — new seats open here.' });
+    postWorkspaces();
+  });
+  bus.on('workspaceForget', (msg) => {
+    const target = String((msg && msg.path) || '');
+    if (!target) return;
+    let cfg = {};
+    try { cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { return; }
+    if (!Array.isArray(cfg._workspaces)) return;
+    cfg._workspaces = cfg._workspaces.filter((w) =>
+      !(w && typeof w.path === 'string' && w.path.toLowerCase() === target.toLowerCase()));
+    fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2));
+    postWorkspaces();   // the ACTIVE project is left alone: forgetting a row never moves work
+  });
 
   bus.on('seatHistory', () =>
     bus.post('seatHistory', { history: store.chatHistory() }));
@@ -411,6 +593,7 @@ function register() {
   bus.on('ready', () => {
     host.reannounce();
     postPresets();   // rail buttons rebuild before the roster lands
+    postWorkspaces();   // the picker knows the active project on first paint
     bus.post('seatList', { seats: host.list() });
     bus.post('seatHistory', { history: store.chatHistory() });
   });
@@ -488,4 +671,5 @@ module.exports = {
   snapshotForRestart,
   restoreChats,
   extensionApi,
+  _drill: { readWorkspaces, setWorkspace },
 };
