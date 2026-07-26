@@ -42,6 +42,7 @@
   <button id="viewTab" class="edgeTab left">VIEW</button>
   <button id="aiTab" class="edgeTab right">AI</button>
   <button id="todoTab" class="edgeTab right todo">TODO</button>
+  <button id="wrTab" class="edgeTab right warroom">WAR ROOM</button>
 
   <aside id="viewDrawer" hidden>
     <div class="drawerHead"><span id="viewName">Viewer</span><button id="viewClose">✕</button></div>
@@ -87,6 +88,39 @@
     <div class="drawerHead"><span>New chat</span><button id="newClose">✕</button></div>
     <div id="presetList"></div>
   </div>
+
+  <aside id="wrDrawer" hidden>
+    <div class="drawerHead"><span>War Room</span><button id="wrClose">✕</button></div>
+    <div id="wrBody">
+      <section id="wrSetup">
+        <div class="wrLabel">TOPIC</div>
+        <textarea id="wrTopic" rows="3" placeholder="The problem to deliberate on…"></textarea>
+        <select id="wrHistory"><option value="">Past sessions…</option></select>
+        <button id="wrStart" class="wrActionBtn">Start deliberation</button>
+      </section>
+
+      <section id="wrLive" hidden>
+        <div id="wrStrip">
+          <div id="wrPips"></div>
+          <div id="wrMeter"><div id="wrMeterFill"></div><span id="wrMeterTx"></span></div>
+        </div>
+        <div class="wrRowBtns">
+          <button id="wrWrap" class="wrBtn">Wrap up</button>
+          <button id="wrStop" class="wrBtn wrStopBtn">Stop</button>
+        </div>
+        <div id="wrStream"></div>
+        <div class="wrSayRow">
+          <input id="wrSay" placeholder="Interject — lands on the next turn…">
+          <button id="wrSayBtn" class="wrBtn">Send</button>
+        </div>
+      </section>
+
+      <section id="wrIdeasSec" hidden>
+        <div class="wrLabel" id="wrIdeasLabel">IDEAS</div>
+        <div id="wrIdeasList"></div>
+      </section>
+    </div>
+  </aside>
 
   <script src="app.js"></script>
 </body>

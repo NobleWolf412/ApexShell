@@ -142,7 +142,7 @@ button.allow { background: var(--allow); } button.deny { background: var(--deny)
    this the drawers render permanently over the whole face (the first live
    phone load shipped exactly that bug) */
 #todoDrawer[hidden], #newSeat[hidden], #viewDrawer[hidden], #aiDrawer[hidden],
-#thumbStrip[hidden] { display: none; }
+#thumbStrip[hidden], #wrDrawer[hidden] { display: none; }
 
 /* ---- edge tabs: thumb-reach openers for the viewer (left) / AI bar (right) ---- */
 .edgeTab {
@@ -154,6 +154,7 @@ button.allow { background: var(--allow); } button.deny { background: var(--deny)
 .edgeTab.right { right: 0; border-radius: 8px 0 0 8px; border-right: none; }
 /* below AI with a misclick gap — close enough to read as a group */
 .edgeTab.todo { top: 158px; }
+.edgeTab.warroom { top: 238px; }
 
 /* ---- viewer + AI drawers: slide-over panels ---- */
 #viewDrawer, #aiDrawer {
@@ -260,3 +261,95 @@ button.allow { background: var(--allow); } button.deny { background: var(--deny)
   color: var(--text); font-size: 15px;
 }
 .preset b { color: var(--accent); margin-right: 10px; }
+
+/* ---- war room drawer ---- */
+#wrDrawer {
+  position: fixed; inset: 0; background: var(--bg); z-index: 10;
+  display: flex; flex-direction: column;
+}
+#wrBody {
+  flex: 1; overflow-y: auto;
+  padding: 14px 14px calc(14px + var(--safe-bottom));
+  display: flex; flex-direction: column; gap: 16px;
+}
+.wrLabel {
+  font-size: 10px; letter-spacing: .12em; color: var(--dim);
+  margin-bottom: 8px; text-transform: uppercase;
+}
+#wrSetup textarea, #wrSetup select, #wrSay {
+  width: 100%; background: var(--panel); color: var(--text);
+  border: 1px solid var(--edge); border-radius: 10px;
+  padding: 10px 12px; font: inherit; resize: none; margin-bottom: 10px;
+}
+#wrSetup textarea:focus, #wrSetup select:focus, #wrSay:focus { border-color: var(--accent); outline: none; }
+.wrActionBtn {
+  width: 100%; padding: 13px; border-radius: 10px;
+  border: 1px solid var(--accent); font-size: 15px; font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+  color: var(--text);
+}
+#wrLive, #wrIdeasSec { border-top: 1px solid var(--edge); padding-top: 14px; }
+#wrStrip { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+#wrPips { display: flex; gap: 6px; flex: 1; flex-wrap: wrap; }
+.wrPip {
+  font-size: 10px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--dim); border: 1px solid var(--edge); border-radius: 4px; padding: 3px 7px;
+}
+.wrPip.wr-on { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+#wrMeter {
+  position: relative; width: 80px; height: 18px;
+  border: 1px solid var(--edge); border-radius: 4px; overflow: hidden; background: var(--bg);
+  flex: none;
+}
+#wrMeterFill { position: absolute; inset: 0 auto 0 0; width: 0; background: color-mix(in srgb, var(--accent) 40%, transparent); }
+#wrMeterFill.wr-hot { background: color-mix(in srgb, #d88437 50%, transparent); }
+#wrMeterTx {
+  position: relative; display: block; text-align: center;
+  font-size: 9.5px; line-height: 18px; color: var(--text);
+}
+.wrRowBtns { display: flex; gap: 8px; margin-bottom: 10px; }
+.wrBtn {
+  flex: 1; padding: 11px; border-radius: 10px; font-size: 14px;
+  border: 1px solid var(--edge); background: var(--panel); color: var(--text);
+}
+.wrStopBtn { border-color: var(--deny); color: #e06060; }
+#wrStream {
+  max-height: 40vh; overflow-y: auto; display: flex; flex-direction: column;
+  gap: 10px; margin-bottom: 10px;
+}
+.wrMsg { border-left: 3px solid var(--edge); padding: 3px 0 3px 10px; }
+.wrMsg[data-persona="brainstormer"] { border-color: #e0a458; }
+.wrMsg[data-persona="architect"]    { border-color: #6aa9e9; }
+.wrMsg[data-persona="auditor"]      { border-color: #5cc08a; }
+.wrMsg[data-persona="advocate"]     { border-color: #43bcc0; }
+.wrMsg[data-persona="contrarian"]   { border-color: #e0736b; }
+.wrMsg[data-persona="operator"]     { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.wrWho { display: block; font-size: 11px; margin-bottom: 2px; }
+.wrMsg[data-persona="brainstormer"] .wrWho { color: #e0a458; }
+.wrMsg[data-persona="architect"] .wrWho    { color: #6aa9e9; }
+.wrMsg[data-persona="auditor"] .wrWho      { color: #5cc08a; }
+.wrMsg[data-persona="advocate"] .wrWho     { color: #43bcc0; }
+.wrMsg[data-persona="contrarian"] .wrWho   { color: #e0736b; }
+.wrTx { font-size: 13.5px; line-height: 1.45; color: var(--text); white-space: pre-wrap; word-break: break-word; }
+.wrMsg.wr-cur .wrTx::after { content: '▍'; color: var(--accent); animation: wrBlink 1s steps(2) infinite; }
+@keyframes wrBlink { 50% { opacity: 0; } }
+.wrSayRow { display: flex; gap: 8px; align-items: center; }
+#wrSay { flex: 1; margin: 0; }
+.wrIdeaCard {
+  border: 1px solid var(--edge); border-radius: 10px;
+  padding: 12px; margin-bottom: 10px;
+}
+.wrIdeaCard.wr-approved { border-color: #5cc08a; background: color-mix(in srgb, #5cc08a 10%, transparent); }
+.wrIdeaCard.wr-dismissed { opacity: .5; }
+.wrIdeaCard.wr-dismissed .wrIdeaTitle { text-decoration: line-through; }
+.wrIdeaTitle { font-size: 14px; font-weight: 600; color: var(--text); margin-bottom: 5px; }
+.wrIdeaPitch { font-size: 13px; line-height: 1.45; color: var(--text); margin-bottom: 4px; }
+.wrIdeaMeta { font-size: 11.5px; color: var(--dim); margin-bottom: 8px; }
+.wrIdeaBtns { display: flex; gap: 8px; }
+.wrIdeaBtn {
+  flex: 1; padding: 10px; border-radius: 8px; font-size: 13px;
+  border: 1px solid var(--edge); background: var(--panel); color: var(--dim);
+}
+.wrIdeaBtn.wr-ap { border-color: #5cc08a; color: #5cc08a; background: color-mix(in srgb, #5cc08a 12%, transparent); }
+.wrIdeaBtn.wr-di { opacity: .6; }
+.wrIdeaBtn.wr-build { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }

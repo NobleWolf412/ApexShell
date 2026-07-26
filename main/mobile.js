@@ -75,10 +75,32 @@ function cleanImages(arr) {
 const MODES = new Set(['manual', 'auto', 'acceptEdits', 'dontAsk']);
 const MODELS = new Set(['fable', 'opus', 'sonnet', 'haiku']);
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+const IDEA_STATUSES = new Set(['approved', 'dismissed', 'proposed']);
 const INBOUND = {
   seatList: () => ({ type: 'seatList' }),
   seatHistory: () => ({ type: 'seatHistory' }),
   seatPresets: () => ({ type: 'seatPresets' }),
+  // ---- war room ----
+  warroomStatus: () => ({ type: 'warroomStatus' }),
+  warroomStart: (m) => (str(m.topic).trim()
+    ? { type: 'warroomStart', topic: str(m.topic).slice(0, 2000), contextFiles: '' } : null),
+  warroomSay: (m) => (str(m.text).trim()
+    ? { type: 'warroomSay', text: str(m.text).slice(0, 1000) } : null),
+  warroomStop: () => ({ type: 'warroomStop' }),
+  warroomWrapup: () => ({ type: 'warroomWrapup' }),
+  warroomIdeaStatus: (m) => (str(m.id) && IDEA_STATUSES.has(m.status)
+    ? { type: 'warroomIdeaStatus', id: str(m.id), status: m.status } : null),
+  // past-session picker: list + load ride the same verbs the desktop pane uses
+  warroomHistory: () => ({ type: 'warroomHistory' }),
+  warroomLoad: (m) => (/^wr-\d+$/.test(str(m.id))
+    ? { type: 'warroomLoad', id: str(m.id) } : null),
+  // Build → on mobile: creates a brief from an approved idea card
+  briefCreate: (m) => (str(m.title)
+    ? { type: 'briefCreate', title: str(m.title).slice(0, 120),
+        spec: str(m.spec).slice(0, 32000), cwd: str(m.cwd).slice(0, 600),
+        persona: str(m.persona || 'Coder').slice(0, 40),
+        origin: (m.origin && str(m.origin.cardId)) ? { cardId: str(m.origin.cardId).slice(0, 80) } : null }
+    : null),
   todoGet: (m) => (str(m.id) ? { type: 'todoGet', id: m.id } : null),
   usageRefresh: () => ({ type: 'usageRefresh' }),   // usageData rides the sink back
   // the liveUpdate lane: snapshot chats -> relaunch -> restore. Phone-safe by
@@ -127,8 +149,12 @@ const INBOUND = {
 };
 
 // ---- outbound filter: everything the window gets, minus the floods the
-// phone never renders (terminal bytes) ----
-const OUTBOUND_SKIP = new Set(['ptyData', 'termData']);
+// phone never renders. PTY bytes are an INNER type — the engine posts
+// {type:'seatEvt', m:{type:'ptyData'}} — so the filter must look one level
+// down; a top-level-only check silently broadcast every terminal byte to
+// every phone (found in the 2026-07-25 bus audit).
+const skipOutbound = (msg) =>
+  msg.type === 'seatEvt' && msg.m && msg.m.type === 'ptyData';
 
 function wsBroadcast(msg) {
   if (!clients.size) return;
@@ -159,8 +185,10 @@ function handleFrame(raw) {
 // artifacts module has actually announced on the bus. The allowlist is the
 // announcement stream itself; nothing else on disk is reachable.
 const announcedHtml = new Set();
-let lastUsage = null;   // latest usageData off the sink — replayed to each fresh connection
-let lastCode = null;    // latest codeChanged — the phone's glowing-logo update cue
+let lastUsage = null;         // latest usageData off the sink — replayed to each fresh connection
+let lastCode = null;          // latest codeChanged — the phone's glowing-logo update cue
+let lastWarroomStatus = null; // latest warroomStatus — war room drawer populates on connect
+let lastWarroomHistory = null; // latest warroomHistoryList — the past-session picker survives reconnects
 const lastArtifacts = new Map();   // seat id -> latest artifact msg — phones reload often,
                                    // and a fresh page has never heard the broadcast
 function noteArtifact(msg) {
@@ -171,6 +199,8 @@ function noteArtifact(msg) {
   if (msg.type === 'seatGone' && msg.id) lastArtifacts.delete(msg.id);
   if (msg.type === 'usageData') lastUsage = msg;
   if (msg.type === 'codeChanged') lastCode = msg;
+  if (msg.type === 'warroomStatus') lastWarroomStatus = msg;
+  if (msg.type === 'warroomHistoryList') lastWarroomHistory = msg;
 }
 
 // phone file uploads land here; the message carries the path and the seat
@@ -254,6 +284,8 @@ function makeFace(bindIp) {
     // or that an update is pending
     if (lastUsage) { try { ws.send(JSON.stringify(lastUsage)); } catch { /* reaped on close */ } }
     if (lastCode) { try { ws.send(JSON.stringify(lastCode)); } catch { /* reaped on close */ } }
+    if (lastWarroomStatus) { try { ws.send(JSON.stringify(lastWarroomStatus)); } catch { /* reaped on close */ } }
+    if (lastWarroomHistory) { try { ws.send(JSON.stringify(lastWarroomHistory)); } catch { /* reaped on close */ } }
     for (const a of lastArtifacts.values()) { try { ws.send(JSON.stringify(a)); } catch { /* reaped */ } }
     ws.on('message', (raw) => handleFrame(raw));
     ws.on('close', () => clients.delete(ws));
@@ -315,7 +347,7 @@ function register() {
   log = store.openLog('mobile');
   // everything main posts to the window flows to connected phones too,
   // minus the terminal-byte floods
-  bus.sink((msg) => { noteArtifact(msg); if (!OUTBOUND_SKIP.has(msg.type)) wsBroadcast(msg); });
+  bus.sink((msg) => { noteArtifact(msg); if (!skipOutbound(msg)) wsBroadcast(msg); });
   // user-turn echo: fires for EVERY origin (desktop IPC and phone inject both
   // route through the bus) — phones draw user bubbles only from this, so a
   // desktop-sent turn appears on the phone and a phone-sent turn confirms back.
